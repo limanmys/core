@@ -52,8 +52,17 @@ class MainController extends Controller
      */
     public function downloadExtension()
     {
+        // Only installed extensions can be downloaded; the name is part of a path.
+        $name = strtolower((string) request('extension_name'));
+        $exists = Extension::all()->contains(
+            fn ($extension) => strtolower((string) $extension->name) === $name
+        );
+        if (! preg_match('/^[a-z0-9_-]+$/', $name) || ! $exists) {
+            abort(404);
+        }
+
         // Generate Extension Folder Path
-        $path = '/liman/extensions/' . strtolower((string) request('extension_name'));
+        $path = '/liman/extensions/' . $name;
         $tempPath = '/tmp/' . Str::random() . '.zip';
 
         // Zip the current extension

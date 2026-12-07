@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Http\Middleware\BlockExceptLimans;
 use App\Models\Liman;
 use App\Models\SystemSettings;
 use App\System\Command;
@@ -114,6 +115,16 @@ class HighAvailabilitySyncer implements ShouldQueue
     }
 
     /**
+     * Authentication header for the other Limans' sync endpoints
+     *
+     * @return array
+     */
+    private function syncHeaders(): array
+    {
+        return [BlockExceptLimans::TOKEN_HEADER => BlockExceptLimans::syncToken(true)];
+    }
+
+    /**
      * Get version information from other Liman
      *
      * @param $ip
@@ -126,7 +137,9 @@ class HighAvailabilitySyncer implements ShouldQueue
             'verify' => false
         ]);
 
-        $extensionListResponse = $client->request('GET', 'https://' . $ip . '/hasync/extension_list');
+        $extensionListResponse = $client->request('GET', 'https://' . $ip . '/hasync/extension_list', [
+            'headers' => $this->syncHeaders(),
+        ]);
         $extensionList = json_decode($extensionListResponse->getBody()->getContents());
         $missingExtensionList = [];
         $needsToBeUpdated = [];
@@ -249,7 +262,7 @@ class HighAvailabilitySyncer implements ShouldQueue
 
         $resource = fopen($path, 'w');
         try {
-            $client->request('GET', $url, ['sink' => $resource]);
+            $client->request('GET', $url, ['sink' => $resource, 'headers' => $this->syncHeaders()]);
         } catch (\Throwable $e) {
             return "";
         }
