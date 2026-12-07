@@ -36,11 +36,14 @@ class InternalController extends Controller
     private function checkPermissions()
     {
         $systemToken = request('system_token');
-        $serviceKey = file_get_contents('/liman/keys/service.key');
+        $serviceKey = trim((string) @file_get_contents('/liman/keys/service.key'));
         $remoteAddr = $_SERVER['REMOTE_ADDR'];
         $serverAddr = $_SERVER['SERVER_ADDR'];
 
-        if ($systemToken === $serviceKey && $remoteAddr === '127.0.0.1') {
+        if (
+            is_string($systemToken) && $serviceKey !== ''
+            && hash_equals($serviceKey, $systemToken) && $remoteAddr === '127.0.0.1'
+        ) {
             return;
         }
 

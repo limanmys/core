@@ -92,7 +92,7 @@ class HealthController extends Controller
         if ($result['components']['render']['status'] !== 'UP') {
             $result['status'] = 'DOWN';
         }
-        $result['components']['systemsvc'] = $this->checkPort(3008);
+        $result['components']['systemsvc'] = $this->checkPort(-1, 'unix://' . \App\System\Helper::SOCKET_PATH);
         if ($result['components']['systemsvc']['status'] !== 'UP') {
             $result['status'] = 'DOWN';
         }

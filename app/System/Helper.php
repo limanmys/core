@@ -14,6 +14,10 @@ use Illuminate\Contracts\Translation\Translator;
  */
 class Helper
 {
+    public const SOCKET_PATH = '/run/liman_system/system.sock';
+
+    private const KEY_PATH = '/liman/keys/service.key';
+
     private $authKey;
 
     private $client;
@@ -23,9 +27,11 @@ class Helper
      */
     public function __construct()
     {
-        $this->authKey = file_get_contents('/liman/keys/service.key');
+        $this->authKey = trim((string) @file_get_contents(self::KEY_PATH));
         $this->client = new Client([
-            'base_uri' => 'http://127.0.0.1:3008',
+            'base_uri' => 'http://localhost',
+            'curl' => [CURLOPT_UNIX_SOCKET_PATH => self::SOCKET_PATH],
+            'headers' => ['X-Liman-Token' => $this->authKey],
         ]);
     }
 
@@ -42,7 +48,6 @@ class Helper
             $this->client->get('/userAdd', [
                 'query' => [
                     'extension_id' => str_replace('-', '', (string) $extension_id),
-                    'liman_token' => $this->authKey,
                 ],
             ]);
         } catch (\Exception) {
@@ -65,7 +70,6 @@ class Helper
             $this->client->get('/userRemove', [
                 'query' => [
                     'extension_id' => str_replace('-', '', (string) $extension_id),
-                    'liman_token' => $this->authKey,
                 ],
             ]);
         } catch (\Exception) {
@@ -89,7 +93,6 @@ class Helper
         try {
             $this->client->get('/dns', [
                 'query' => [
-                    'liman_token' => $this->authKey,
                     'server1' => $server1 ?: '',
                     'server2' => $server2 ?: '',
                     'server3' => $server3 ?: '',
@@ -162,7 +165,6 @@ class Helper
         try {
             $this->client->get('/certificateAdd', [
                 'query' => [
-                    'liman_token' => $this->authKey,
                     'tmpPath' => $tmpPath,
                     'targetName' => $targetName,
                 ],
@@ -206,7 +208,6 @@ class Helper
         try {
             $this->client->get('/certificateRemove', [
                 'query' => [
-                    'liman_token' => $this->authKey,
                     'targetName' => $targetName,
                 ],
             ]);
@@ -230,7 +231,6 @@ class Helper
         try {
             $this->client->get('/fixPermissions', [
                 'query' => [
-                    'liman_token' => $this->authKey,
                     'extension_id' => $extension_id,
                     'extension_name' => strtolower((string) $extension_name),
                 ],
@@ -254,7 +254,6 @@ class Helper
         try {
             $this->client->get('/installPackages', [
                 'query' => [
-                    'liman_token' => $this->authKey,
                     'packages' => $packages,
                 ],
             ]);
@@ -277,7 +276,6 @@ class Helper
         try {
             $response = $this->client->get('/extensionRun', [
                 'query' => [
-                    'liman_token' => $this->authKey,
                     'command' => $command,
                 ],
             ]);

@@ -14,10 +14,17 @@ chmod -R 700 /liman/certs
 chown -R liman:liman /liman/certs
 chmod -R 755 /liman/extensions
 chown liman:liman /liman/extensions
-chmod -R 755 /liman/keys
+# Keys must not be world readable: extension users only open their own key
+# by name, and the service key is for Liman (php) and the system helper only.
 chown -R liman:liman /liman/keys
-chown liman:liman /liman/keys/service.key
-chmod 600 /liman/keys/service.key
+chmod 711 /liman/keys
+find /liman/keys -maxdepth 1 -type f -exec chmod 640 {} +
+if [ -d /liman/keys/vnc ]; then
+    chmod -R go-rwx /liman/keys/vnc
+fi
+if [ -f /liman/keys/service.key ]; then
+    chmod 600 /liman/keys/service.key
+fi
 chmod -R 700 /liman/logs
 chown -R liman:liman /liman/logs
 chmod -R 755 /liman/sandbox
