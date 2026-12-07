@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Queue;
@@ -11,29 +12,62 @@ use Illuminate\Support\Facades\Storage;
 
 class HealthController extends Controller
 {
+    /**
+     * Health endpoint without authentication. Everyone gets the overall
+     * status; component details (errors, disk, services) only go to admins
+     * and to processes on this host.
+     */
     public function health(Request $request, $component = null, $nested = null)
     {
+        $detailed = $this->canSeeDetails();
+
         if ($component) {
             $path = $component;
             if ($nested) {
                 $path .= '/' . $nested;
             }
             $result = $this->getComponentHealth($path);
-            
-            if ($result['status'] === 'DOWN') {
-                return response()->json($result, 503);
-            }
-            return response()->json($result);
+            $code = $result['status'] === 'DOWN' ? 503 : 200;
+
+            return response()->json($detailed ? $result : ['status' => $result['status']], $code);
         }
-        
-        $result = $this->getHealth();
-        if (!$request->query('details', true)) {
-            return response()->json(['status' => $result['status']]);
+
+        $result = $this->cachedHealth();
+        $code = $result['status'] === 'DOWN' ? 503 : 200;
+        if (! $detailed || ! $request->query('details', true)) {
+            return response()->json(['status' => $result['status']], $code);
         }
-        if ($result['status'] === 'DOWN') {
-            return response()->json($result, 503);
+
+        return response()->json($result, $code);
+    }
+
+    private function canSeeDetails(): bool
+    {
+        if (isDirectLocalRequest()) {
+            return true;
         }
-        return response()->json($result);
+
+        try {
+            $user = auth('api')->user();
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return $user !== null && $user->isAdmin();
+    }
+
+    /**
+     * Each check runs shell commands and opens sockets; reuse the result for
+     * a few seconds so the public endpoint cannot be used to load the host.
+     * The file store keeps this working when Redis is down.
+     */
+    private function cachedHealth(): array
+    {
+        try {
+            return Cache::store('file')->remember('liman_health', 5, fn () => $this->getHealth());
+        } catch (\Throwable) {
+            return $this->getHealth();
+        }
     }
 
     private function checkServicesHealth(array $services)
@@ -176,7 +210,7 @@ class HealthController extends Controller
         $parts = explode('/', $componentPath);
         $main = $parts[0] ?? null;
         $nested = $parts[1] ?? null;
-        $all = $this->getHealth();
+        $all = $this->cachedHealth();
         if (!isset($all['components'][$main])) {
             return [
                 'status' => 'UNKNOWN',

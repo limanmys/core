@@ -496,6 +496,26 @@ if (! function_exists('server')) {
     }
 }
 
+if (! function_exists('isDirectLocalRequest')) {
+    /**
+     * True when the request comes straight from a process on this host.
+     * The public nginx server proxies to PHP from 127.0.0.1 as well, so
+     * REMOTE_ADDR alone proves nothing: nginx always adds X-Real-IP and
+     * X-Forwarded-For, local callers on 127.0.0.1:3001 do not.
+     *
+     * @return bool
+     */
+    function isDirectLocalRequest(): bool
+    {
+        $request = request();
+        if ($request->headers->has('X-Real-IP') || $request->headers->has('X-Forwarded-For')) {
+            return false;
+        }
+
+        return in_array($request->server('REMOTE_ADDR'), ['127.0.0.1', '::1'], true);
+    }
+}
+
 if (! function_exists('extension')) {
     /**
      * Get current extension

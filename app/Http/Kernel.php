@@ -35,6 +35,7 @@ use PragmaRX\Google2FALaravel\MiddlewareStateless;
 class Kernel extends HttpKernel
 {
     protected $middleware = [
+        Middleware\IgnoreCrossSiteAuthCookie::class,
         HandleCors::class,
         Middleware\XssSanitization::class,
         Middleware\CheckForMaintenanceMode::class,

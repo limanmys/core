@@ -35,31 +35,14 @@ class InternalController extends Controller
     }
 
     /**
-     * Requests must come straight from a process on this host (the PHP
-     * sandbox calls 127.0.0.1:3001). The public nginx server proxies to the
-     * same PHP-FPM from 127.0.0.1, so REMOTE_ADDR alone proves nothing:
-     * it always sets X-Real-IP and X-Forwarded-For, the sandbox never does.
-     */
-    private function isDirectLocalRequest(): bool
-    {
-        $request = request();
-        if ($request->headers->has('X-Real-IP') || $request->headers->has('X-Forwarded-For')) {
-            return false;
-        }
-
-        $remoteAddr = $request->server('REMOTE_ADDR');
-
-        return in_array($remoteAddr, ['127.0.0.1', '::1'], true);
-    }
-
-    /**
      * Check permissions of the extension
      *
      * @return void
      */
     private function checkPermissions()
     {
-        if (! $this->isDirectLocalRequest()) {
+        // The PHP sandbox calls 127.0.0.1:3001 directly; nginx never forwards these.
+        if (! isDirectLocalRequest()) {
             abort(404);
         }
 

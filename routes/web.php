@@ -21,6 +21,10 @@ Route::any('/upload/{any?}', function () {
         rootSystem()->fixExtensionPermissions($extension->id, $extension->name);
     }
     $server = app('tus-server');
+    // tus-php uses a client supplied Upload-Key as is, also as a directory
+    // name for partial uploads ("../../" escaped the upload folder). Let the
+    // server generate every key; Liman's clients never send one.
+    $server->getRequest()->getRequest()->headers->remove('Upload-Key');
     $server->setUploadDir($path.'/uploads');
     $response = $server->serve();
 
