@@ -14,6 +14,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use ZipArchive;
 
@@ -59,7 +60,12 @@ class HighAvailabilitySyncer implements ShouldQueue
             if ($localIp == $ip)
                 continue;
 
-            $updateInformations[] = $this->fetchUpdateInformation($ip);
+            // One unreachable or untrusted node must not stop the others.
+            try {
+                $updateInformations[] = $this->fetchUpdateInformation($ip);
+            } catch (\Throwable $e) {
+                Log::warning('HA sync: skipping node', ['ip' => $ip, 'error' => $e->getMessage()]);
+            }
         }
 
         foreach ($updateInformations as $information) {
@@ -125,6 +131,84 @@ class HighAvailabilitySyncer implements ShouldQueue
     }
 
     /**
+     * HTTP client for other Liman nodes.
+     *
+     * The nodes serve the same TLS certificate (it is synced through the shared
+     * database), usually self-signed and addressed by IP, so the peer is
+     * authenticated by pinning that certificate's public key. Without it anyone
+     * on the network path could receive the HA token and serve extension code
+     * that every node installs and runs.
+     */
+    private function client(): Client
+    {
+        $options = ['verify' => false, 'timeout' => 120, 'connect_timeout' => 10];
+
+        if ((bool) env('HIGH_AVAILABILITY_TLS_PIN', true)) {
+            $pins = $this->certificatePins();
+            if ($pins === []) {
+                throw new Exception('HA sync: no Liman certificate available to pin');
+            }
+            $options['curl'] = [CURLOPT_PINNEDPUBLICKEY => implode(';', $pins)];
+        }
+
+        return new Client($options);
+    }
+
+    /**
+     * @return list<string> cURL public key pins (sha256//base64) of the cluster certificate
+     */
+    private function certificatePins(): array
+    {
+        $certificates = [
+            SystemSettings::where('key', 'SSL_PUBLIC_KEY')->first()?->data,
+            is_readable('/liman/certs/liman.crt') ? file_get_contents('/liman/certs/liman.crt') : null,
+        ];
+
+        $pins = [];
+        foreach ($certificates as $certificate) {
+            if (! is_string($certificate) || $certificate === '') {
+                continue;
+            }
+            $publicKey = openssl_pkey_get_public($certificate);
+            $details = $publicKey ? openssl_pkey_get_details($publicKey) : false;
+            if (! $details || ! isset($details['key'])) {
+                continue;
+            }
+            $der = base64_decode(preg_replace('/-----[^-]+-----|\s+/', '', $details['key']));
+            $pins[] = 'sha256//'.base64_encode(hash('sha256', $der, true));
+        }
+
+        return array_values(array_unique($pins));
+    }
+
+    /**
+     * Accept only well-formed entries from another node: the name and id end
+     * up in file system paths and the download is always made from that node.
+     */
+    private function validExtensionEntry(object $extension, string $ip): ?object
+    {
+        $name = strtolower((string) ($extension->name ?? ''));
+        $id = (string) ($extension->id ?? '');
+
+        if (
+            ! preg_match('/\A[a-z0-9_-]{1,64}\z/', $name)
+            || ! Str::isUuid($id)
+            || ! is_string($extension->key_content ?? null)
+        ) {
+            Log::warning('HA sync: ignoring malformed extension entry', ['ip' => $ip]);
+
+            return null;
+        }
+
+        $extension->name = $name;
+        $extension->id = $id;
+        $extension->download_path = 'https://'.(filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? '['.$ip.']' : $ip)
+            .'/hasync/download_extension/'.rawurlencode($name);
+
+        return $extension;
+    }
+
+    /**
      * Get version information from other Liman
      *
      * @param $ip
@@ -133,18 +217,26 @@ class HighAvailabilitySyncer implements ShouldQueue
      */
     private function fetchUpdateInformation($ip)
     {
-        $client = new Client([
-            'verify' => false
-        ]);
+        $ip = trim((string) $ip);
+        if (! filter_var($ip, FILTER_VALIDATE_IP)) {
+            throw new Exception('HA sync: invalid node address');
+        }
+        $client = $this->client();
 
         $extensionListResponse = $client->request('GET', 'https://' . $ip . '/hasync/extension_list', [
             'headers' => $this->syncHeaders(),
         ]);
         $extensionList = json_decode($extensionListResponse->getBody()->getContents());
+        if (! is_array($extensionList)) {
+            throw new Exception('HA sync: invalid extension list');
+        }
         $missingExtensionList = [];
         $needsToBeUpdated = [];
-        
+
         foreach ($extensionList as $extension) {
+            if (! is_object($extension) || ! ($extension = $this->validExtensionEntry($extension, $ip))) {
+                continue;
+            }
             $path = '/liman/extensions/' . $extension->name;
 
             // Determine if folder does exist
@@ -254,9 +346,7 @@ class HighAvailabilitySyncer implements ShouldQueue
      */
     private function downloadFile($url, $format = "zip")
     {
-        $client = new Client([
-            'verify' => false
-        ]);
+        $client = $this->client();
 
         $path = '/tmp/' . Str::random(32) . '.' . $format;
 
