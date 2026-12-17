@@ -49,10 +49,10 @@ class Ldap
         }, 1000);
         ! $connectionStatus ? throw new LDAPException('LDAP server connection failed.') : null;
 
-        // We finally connect to the LDAP server with our authentication
-        $connection = retry(5, function () {
-            return $this->createConnection();
-        }, 1000);
+        // We finally connect to the LDAP server with our authentication.
+        // Not retried: every failed bind counts towards the directory's
+        // account lockout, so one wrong password must be one failed bind.
+        $connection = $this->createConnection();
         if (! $connection) {
             throw new LDAPException('LDAP server bind failed, might be caused by wrong username or password.', LDAPException::THROW_BIND_ERROR);
         }
@@ -251,11 +251,20 @@ class Ldap
      */
     private function createConnection(): \LDAP\Connection|false
     {
+        // The bind sends the user's directory password: verify the server's
+        // certificate (added to the system trust store when LDAP is configured)
+        // unless the administrator explicitly set LDAP_IGNORE_CERT.
+        $requireCert = (bool) env('LDAP_IGNORE_CERT', false)
+            ? LDAP_OPT_X_TLS_NEVER
+            : LDAP_OPT_X_TLS_DEMAND;
+        // TLS options must be set before the connection's TLS context is created.
+        ldap_set_option(null, LDAP_OPT_X_TLS_REQUIRE_CERT, $requireCert);
+
         $connection = ldap_connect('ldaps://'.$this->ip_address);
 
         // Connection options
         ldap_set_option($connection, LDAP_OPT_PROTOCOL_VERSION, 3);
-        ldap_set_option($connection, LDAP_OPT_X_TLS_REQUIRE_CERT, LDAP_OPT_X_TLS_NEVER);
+        ldap_set_option($connection, LDAP_OPT_X_TLS_REQUIRE_CERT, $requireCert);
         ldap_set_option($connection, LDAP_OPT_REFERRALS, 0);
 
         try {
