@@ -23,12 +23,13 @@ class AccessLogController extends Controller
         if (! isset(auth('api')->user()->id)) {
             throw new JsonResponseException([
                 'message' => 'Tekrar giriş yapınız.',
-            ], Response::HTTP_UNAUTHORIZED);
+            ], '', Response::HTTP_UNAUTHORIZED);
         }
 
         if (! Permission::can(auth('api')->user()->id, 'liman', 'id', 'view_logs')) {
             throw new JsonResponseException(
                 ['message' => 'Sunucu günlük kayıtlarını görüntülemek için yetkiniz yok.'],
+                '',
                 Response::HTTP_FORBIDDEN
             );
         }

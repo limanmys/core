@@ -60,8 +60,19 @@ class ExtensionController extends Controller
      */
     public function assign(Request $request)
     {
+        validate([
+            'server_id' => 'required|uuid',
+            'extensions' => 'required|array|min:1',
+            'extensions.*' => 'required|uuid',
+        ]);
+
         if (! auth('api')->user()->isAdmin()) {
-            if (! Permission::can(auth('api')->user()->id, 'server', 'id', $request->server_id)) {
+            // Assignment changes what every user of the server sees; it needs the
+            // same action-level permission as the extension management page.
+            if (
+                ! Permission::can(auth('api')->user()->id, 'liman', 'id', 'server_details')
+                || ! Permission::can(auth('api')->user()->id, 'server', 'id', $request->server_id)
+            ) {
                 return response()->json([
                     'message' => 'Bu işlemi yapmak için yetkiniz yok!',
                 ], Response::HTTP_FORBIDDEN);
@@ -119,8 +130,19 @@ class ExtensionController extends Controller
      */
     public function unassign(Request $request)
     {
+        validate([
+            'server_id' => 'required|uuid',
+            'extensions' => 'required|array|min:1',
+            'extensions.*' => 'required|uuid',
+        ]);
+
         if (! auth('api')->user()->isAdmin()) {
-            if (! Permission::can(auth('api')->user()->id, 'server', 'id', $request->server_id)) {
+            // Assignment changes what every user of the server sees; it needs the
+            // same action-level permission as the extension management page.
+            if (
+                ! Permission::can(auth('api')->user()->id, 'liman', 'id', 'server_details')
+                || ! Permission::can(auth('api')->user()->id, 'server', 'id', $request->server_id)
+            ) {
                 return response()->json([
                     'message' => 'Bu işlemi yapmak için yetkiniz yok!',
                 ], Response::HTTP_FORBIDDEN);
@@ -150,7 +172,7 @@ class ExtensionController extends Controller
         foreach ($extensions as $extension) {
             AuditLog::write(
                 'extension',
-                'assign',
+                'unassign',
                 [
                     'extension_id' => $extension->id,
                     'extension_name' => $extension->name,
