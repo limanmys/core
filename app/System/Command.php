@@ -39,21 +39,26 @@ class Command
             return $command;
         }
 
-        foreach ($attributes as $attribute => $value) {
-            $command = str_replace(
-                "@{:$attribute}",
-                self::clean($value),
-                (string) $command
-            );
-            $command = str_replace(
-                "{:$attribute}",
-                self::cleanWithoutQuotes($value),
-                $command
-            );
-            $command = str_replace(":$attribute:", $value, $command);
-        }
+        // One pass over the template: a substituted value is never scanned
+        // again, so a value containing another placeholder (e.g. ":name:",
+        // which is inserted unescaped) cannot be expanded and break quoting.
+        return preg_replace_callback(
+            '/@\{:([A-Za-z0-9_]+)\}|\{:([A-Za-z0-9_]+)\}|:([A-Za-z0-9_]+):/',
+            function (array $match) use ($attributes) {
+                if (($match[1] ?? '') !== '' && array_key_exists($match[1], $attributes)) {
+                    return self::clean($attributes[$match[1]]);
+                }
+                if (($match[2] ?? '') !== '' && array_key_exists($match[2], $attributes)) {
+                    return self::cleanWithoutQuotes($attributes[$match[2]]);
+                }
+                if (($match[3] ?? '') !== '' && array_key_exists($match[3], $attributes)) {
+                    return (string) $attributes[$match[3]];
+                }
 
-        return $command;
+                return $match[0];
+            },
+            (string) $command
+        );
     }
 
     /**
