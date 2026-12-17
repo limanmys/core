@@ -123,7 +123,8 @@ class ServerController extends Controller
      */
     public function update(Request $request)
     {
-        if (! Permission::can(auth('api')->user()->id, 'liman', 'id', 'update_server')) {
+        $user = auth('api')->user();
+        if (! Permission::can($user->id, 'liman', 'id', 'update_server')) {
             throw new JsonResponseException([
                 'message' => 'Bu işlemi yapmak için yetkiniz yok!',
             ], '', Response::HTTP_FORBIDDEN);
@@ -133,13 +134,46 @@ class ServerController extends Controller
         if (! $server) {
             throw new JsonResponseException([
                 'message' => 'Sunucu bulunamadı.',
-            ], Response::HTTP_NOT_FOUND);
+            ], '', Response::HTTP_NOT_FOUND);
         }
 
-        if (! Permission::can(auth('api')->user()->id, 'liman', 'id', 'server_details')) {
+        if (
+            ! Permission::can($user->id, 'liman', 'id', 'server_details')
+            || ! Permission::can($user->id, 'server', 'id', $server->id)
+        ) {
             throw new JsonResponseException([
                 'message' => 'Bu işlemi yapmak için yetkiniz yok!',
             ], '', Response::HTTP_FORBIDDEN);
+        }
+
+        validate([
+            'name' => 'required|string|max:40',
+            'ip_address' => 'required|string|max:255',
+        ]);
+
+        $newIpAddress = trim((string) $request->ip_address);
+        $addressChanged = SshHostKey::normalizeHost($newIpAddress)
+            !== SshHostKey::normalizeHost((string) $server->ip_address);
+
+        if ($addressChanged) {
+            // Stored credentials (the owner's shared key and every user's personal
+            // key) are sent to whatever address the server points at. Only the
+            // owner or an administrator may repoint it, and a non-admin owner may
+            // not redirect credentials that belong to other users.
+            if (! $this->canManageServerEndpoint($server)) {
+                throw new JsonResponseException([
+                    'message' => 'Sunucu adresini yalnızca sunucu sahibi veya yönetici değiştirebilir.',
+                ], '', Response::HTTP_FORBIDDEN);
+            }
+
+            if (
+                ! $user->isAdmin()
+                && ServerKey::where('server_id', $server->id)->where('user_id', '!=', $user->id)->exists()
+            ) {
+                throw new JsonResponseException([
+                    'message' => 'Bu sunucuda başka kullanıcılara ait bağlantı anahtarları bulunduğu için adresi yalnızca yönetici değiştirebilir.',
+                ], '', Response::HTTP_FORBIDDEN);
+            }
         }
 
         if (
@@ -160,15 +194,21 @@ class ServerController extends Controller
                 'server_ip' => $server->ip_address,
                 'shared_status' => $server->shared_key ? 'true' : 'false',
                 'new_server_name' => $request->name,
-                'new_server_ip' => $request->ip_address,
+                'new_server_ip' => $newIpAddress,
                 'new_shared_status' => $server->shared_key ? 'true' : 'false',
             ],
             'SERVER_UPDATE'
         );
 
         $server->name = $request->name;
-        $server->ip_address = $request->ip_address;
+        if ($addressChanged) {
+            $server->ip_address = $newIpAddress;
+        }
         $server->save();
+
+        if ($addressChanged) {
+            $this->ensureCertificate($server);
+        }
 
         return response()->json([
             'message' => 'İşlem başarılı.',
@@ -234,6 +274,61 @@ class ServerController extends Controller
     {
         Permission::grant(auth('api')->user()->id, 'server', 'id', $server->id);
 
+        $this->ensureCertificate($server);
+
+        AuditLog::write(
+            'server',
+            'create',
+            [
+                'server_id' => $server->id,
+                'server_name' => $server->name,
+            ],
+            'SERVER_CREATE'
+        );
+
+        return response()->json([
+            'message' => 'Sunucu başarıyla eklendi.',
+        ]);
+    }
+
+    /**
+     * Only the server owner or an administrator may change where a server's
+     * stored credentials are sent (its address or its pinned SSH host key).
+     */
+    private function canManageServerEndpoint(Server $server): bool
+    {
+        $user = auth('api')->user();
+
+        return (string) $server->user_id === (string) $user->id || $user->isAdmin();
+    }
+
+    /**
+     * Whether the caller may approve or replace the SSH host key of host:port.
+     * Endpoints used by servers the caller does not own are reserved for those
+     * servers' owners and administrators.
+     */
+    private function canApproveEndpointHostKey(string $host, int $port): bool
+    {
+        $user = auth('api')->user();
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        $normalizedHost = SshHostKey::normalizeHost($host);
+
+        return ! Server::where('user_id', '!=', $user->id)
+            ->where(function ($query) use ($port) {
+                $query->where('key_port', $port)->orWhere('control_port', $port);
+            })
+            ->get(['ip_address'])
+            ->contains(fn (Server $server) => SshHostKey::normalizeHost((string) $server->ip_address) === $normalizedHost);
+    }
+
+    /**
+     * Trust the TLS certificate of a server listening on a known TLS port.
+     */
+    private function ensureCertificate(Server $server): void
+    {
         // SSL Control
         if (in_array($server->control_port, knownPorts())) {
             $cert = Certificate::where([
@@ -254,20 +349,6 @@ class ServerController extends Controller
                 }
             }
         }
-
-        AuditLog::write(
-            'server',
-            'create',
-            [
-                'server_id' => $server->id,
-                'server_name' => $server->name,
-            ],
-            'SERVER_CREATE'
-        );
-
-        return response()->json([
-            'message' => 'Sunucu başarıyla eklendi.',
-        ]);
     }
 
     /**
@@ -382,6 +463,15 @@ class ServerController extends Controller
 
         $connector = new GenericConnector;
 
+        if (
+            (request()->boolean('approve_host_key') || request()->boolean('replace_host_key'))
+            && ! $this->canApproveEndpointHostKey((string) request('ip_address'), (int) request('port'))
+        ) {
+            return response()->json([
+                'message' => 'Bu adres başka bir kullanıcıya ait bir sunucu tarafından kullanılıyor; sunucu kimliğini yalnızca sunucu sahibi veya yönetici onaylayabilir.',
+            ], 403);
+        }
+
         if (in_array(request('key_type'), ['ssh', 'ssh_certificate'], true)) {
             $hostKey = $this->reconcileSshHostKey(
                 request(),
@@ -441,7 +531,21 @@ class ServerController extends Controller
 
         $isApprovalRequest = $request->boolean('approve_host_key')
             || $request->boolean('replace_host_key');
-        $canApprove = Permission::can(auth('api')->user()->id, 'liman', 'id', 'update_server');
+
+        $server = Server::find($request->route('server_id'));
+        if (! $server) {
+            return response()->json(['message' => 'Sunucu bulunamadı.'], 404);
+        }
+
+        // Approving a host key decides which machine receives the stored
+        // credentials, so it is limited to the owner or an administrator.
+        $canApprove = Permission::can(auth('api')->user()->id, 'liman', 'id', 'update_server')
+            && $this->canManageServerEndpoint($server)
+            && $this->canApproveEndpointHostKey((string) $server->ip_address, (int) $server->key_port)
+            && (
+                auth('api')->user()->isAdmin()
+                || ! ServerKey::where('server_id', $server->id)->where('user_id', '!=', auth('api')->id())->exists()
+            );
 
         if (
             $isApprovalRequest
@@ -450,11 +554,6 @@ class ServerController extends Controller
             return response()->json([
                 'message' => 'Bu işlemi yapmak için izniniz yok.',
             ], 403);
-        }
-
-        $server = Server::find($request->route('server_id'));
-        if (! $server) {
-            return response()->json(['message' => 'Sunucu bulunamadı.'], 404);
         }
 
         if (! in_array($server->type, ['ssh', 'ssh_certificate'], true)) {
@@ -539,6 +638,15 @@ class ServerController extends Controller
         if (! Permission::can(auth('api')->user()->id, 'liman', 'id', 'add_server')) {
             return response()->json([
                 'message' => 'Bu işlemi yapmak için izniniz yok.',
+            ], 403);
+        }
+
+        if (
+            ($request->boolean('approve_host_key') || $request->boolean('replace_host_key'))
+            && ! $this->canApproveEndpointHostKey($request->string('ip_address')->toString(), $request->integer('port'))
+        ) {
+            return response()->json([
+                'message' => 'Bu adres başka bir kullanıcıya ait bir sunucu tarafından kullanılıyor; sunucu kimliğini yalnızca sunucu sahibi veya yönetici onaylayabilir.',
             ], 403);
         }
 
