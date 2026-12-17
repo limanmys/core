@@ -614,10 +614,15 @@ class ServerController extends Controller
             'shared_key' => $sharedKey ? ['id' => $sharedKey->id, 'is_owner' => $sharedKey->user_id === $userId] : null,
             'can_share' => $ownKey && $ownKey->type !== 'no_key' && ! $sharedKey
                 && Permission::can($userId, 'liman', 'id', 'share_server_key'),
-            'can_unshare' => $sharedKey && ($sharedKey->user_id === $userId || (
-                Permission::can($userId, 'liman', 'id', 'update_server')
-                && Permission::can($userId, 'liman', 'id', 'server_details')
-            )),
+            'can_unshare' => $sharedKey && (
+                $sharedKey->user_id === $userId
+                || auth('api')->user()->isAdmin()
+                || (
+                    (string) $server->user_id === (string) $userId
+                    && Permission::can($userId, 'liman', 'id', 'update_server')
+                    && Permission::can($userId, 'liman', 'id', 'server_details')
+                )
+            ),
         ]);
     }
 

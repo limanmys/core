@@ -412,8 +412,12 @@ class VaultController extends Controller
             }
         } elseif (
             ! $isOwner
+            && ! $user->isAdmin()
             && (
-                ! Permission::can($user->id, 'server', 'id', $key->server_id)
+                // Only the server owner (besides the key owner and admins) may
+                // withdraw a key that other users of the server depend on.
+                (string) Server::where('id', $key->server_id)->value('user_id') !== (string) $user->id
+                || ! Permission::can($user->id, 'server', 'id', $key->server_id)
                 || ! Permission::can($user->id, 'liman', 'id', 'update_server')
                 || ! Permission::can($user->id, 'liman', 'id', 'server_details')
             )
