@@ -130,14 +130,14 @@ Route::group(['middleware' => ['auth:api', 'permissions']], function () {
                 Route::get('/', [Server\ExtensionController::class, 'index']);
 
                 // Extension Settings
-                Route::group(['prefix' => '{extension_id}/settings'], function () {
+                Route::group(['prefix' => '{extension_id}/settings', 'middleware' => ['extension.assigned']], function () {
                     Route::get('/', [Server\ExtensionController::class, 'serverSettings']);
                     Route::post('/', [Server\ExtensionController::class, 'setServerSettings']);
                 });
 
                 // Extension Renderer
                 Route::match(['GET', 'POST'], '/{extension_id}/{target_function?}', [ExtensionController::class, 'render'])
-                    ->middleware(['extension']);
+                    ->middleware(['extension.assigned', 'extension']);
             });
 
             // Access Logs

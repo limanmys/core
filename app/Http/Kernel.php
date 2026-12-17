@@ -5,6 +5,7 @@ namespace App\Http;
 use App\Http\Middleware\Admin;
 use App\Http\Middleware\Authenticate;
 use App\Http\Middleware\BlockExceptLimans;
+use App\Http\Middleware\ExtensionAssigned;
 use App\Http\Middleware\Extension;
 use App\Http\Middleware\ForcePasswordChange;
 use App\Http\Middleware\PermissionManager;
@@ -80,6 +81,7 @@ class Kernel extends HttpKernel
         'verified' => EnsureEmailIsVerified::class,
         'extension' => Extension::class,
         'extension.access' => VerifyExtensionAccess::class,
+        'extension.assigned' => ExtensionAssigned::class,
         'block_except_limans' => BlockExceptLimans::class,
         'google2fa' => MiddlewareStateless::class,
     ];
