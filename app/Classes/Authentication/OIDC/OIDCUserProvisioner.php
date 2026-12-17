@@ -50,6 +50,17 @@ class OIDCUserProvisioner
                     return null;
                 }
 
+                // Taking over an existing account by email (a new "sub") is only
+                // safe when the provider vouches for the address.
+                if (! $userInfo['email_verified']) {
+                    Log::error('OIDC provisioning refused: unverified email matches an existing account', [
+                        'sub' => $userInfo['sub'],
+                        'existing_user_id' => $existing->id,
+                    ]);
+
+                    return null;
+                }
+
                 $existing->update([
                     'oidc_sub' => $userInfo['sub'],
                     'name' => $userInfo['display_name'],
@@ -81,7 +92,7 @@ class OIDCUserProvisioner
     }
 
     /**
-     * @return array{sub: string, email: string, display_name: string, username: string, external_token: ?string}
+     * @return array{sub: string, email: string, email_verified: bool, display_name: string, username: string, external_token: ?string}
      */
     private function normalize(object $claims): array
     {
@@ -97,6 +108,7 @@ class OIDCUserProvisioner
         return [
             'sub' => (string) ($array['sub'] ?? ''),
             'email' => $email,
+            'email_verified' => filter_var($array['email_verified'] ?? false, FILTER_VALIDATE_BOOLEAN),
             'display_name' => $displayName,
             'username' => $array['preferred_username']
                 ?? (str_contains($email, '@') ? explode('@', $email)[0] : $email),

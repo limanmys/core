@@ -345,6 +345,24 @@ class AuthController extends Controller
             return response()->json(['message' => 'Kullanıcı adı veya şifreniz yanlış.'], 401);
         }
 
+        // This endpoint is only for the forced change at login. Without these
+        // checks a stolen password alone could change the password of an
+        // account protected by two-factor authentication.
+        if (! auth('api')->user()->forceChange) {
+            auth('api')->logout();
+
+            return response()->json(['message' => 'Şifre değişikliği gerekmiyor.'], 403);
+        }
+
+        if (auth('api')->user()->otp_enabled && auth('api')->user()->google2fa_secret) {
+            $tfa = app('pragmarx.google2fa');
+            if (! $request->token || ! $tfa->verifyGoogle2FA(auth('api')->user()->google2fa_secret, (string) $request->token)) {
+                auth('api')->logout();
+
+                return response()->json(['message' => 'İki faktörlü doğrulama gerekmektedir.'], 406);
+            }
+        }
+
         // If new_password is same as password return error
         if (Hash::check($request->new_password, auth('api')->user()->password)) {
             return response()->json(['message' => 'Yeni şifreniz eski şifreniz ile aynı olamaz.'], 405);
